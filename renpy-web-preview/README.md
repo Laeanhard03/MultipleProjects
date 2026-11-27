@@ -48,13 +48,13 @@ This is a best-effort conversion path. A Windows executable by itself is not eno
 
 ## Public hosting with a Hugging Face Storage Bucket
 
-The public Static Space `Laeanhardt/renpy-web-preview` cannot hold this build because the free Space limit is 1 GB. The Cloud Computer project already uses Hugging Face's S3-compatible Storage Bucket API successfully. For the game, use a **separate public bucket** named `renpy-web-preview`; do not change the visibility of the Cloud Computer's private `workspace` bucket.
+The public Static Space `Laeanhardt/renpy-web-preview` cannot hold this build because the free Space limit is 1 GB. The Cloud Computer project already uses Hugging Face's S3-compatible Storage Bucket API successfully. For the game, use a **separate public bucket** named `game`; do not change the visibility of the Cloud Computer's private `workspace` bucket.
 
 ### Create the public bucket
 
 1. Open [Hugging Face — New Bucket](https://huggingface.co/new-bucket).
 2. Owner: `Laeanhardt`.
-3. Bucket name: `renpy-web-preview`.
+3. Bucket name: `game`.
 4. Visibility: **Public**.
 5. Create the bucket.
 
@@ -65,7 +65,7 @@ A public bucket makes every uploaded game file readable by anyone. Only publish 
 Hugging Face S3 credentials inherit the permissions and resource scope of the fine-grained access token used to generate them.
 
 1. Open [Hugging Face Access Tokens](https://huggingface.co/settings/tokens).
-2. Use a fine-grained token with **Write** access to the `Laeanhardt/renpy-web-preview` bucket. To continue reusing the same credential pair in the Cloud Computer, include **both** `workspace` and `renpy-web-preview` in that token's allowed bucket scope.
+2. Use a fine-grained token with **Write** access to the `Laeanhardt/game` bucket. To continue reusing the same credential pair in the Cloud Computer, include **both** `workspace` and `game` in that token's allowed bucket scope.
 3. From the token's menu, choose **Generate S3 credentials**. The access key starts with `HFAK`.
 4. In this repository, open [Settings → Secrets and variables → Actions](https://github.com/Laeanhard03/MultipleProjects/settings/secrets/actions) and add a repository secret named `HF_S3_CREDENTIALS`.
 5. Paste exactly two lines into its value: access key ID on line 1 and secret access key on line 2. Never paste either value into chat or commit it to the repository.
@@ -84,11 +84,11 @@ The uploader uses the Hugging Face namespace endpoint `https://Laeanhardt.s3.hf.
 
 Expected bucket page:
 
-`https://huggingface.co/buckets/Laeanhardt/renpy-web-preview`
+`https://huggingface.co/buckets/Laeanhardt/game`
 
 Expected player URL:
 
-`https://huggingface.co/buckets/Laeanhardt/renpy-web-preview/resolve/index.html`
+`https://huggingface.co/buckets/Laeanhardt/game/resolve/index.html`
 
 ### Free storage caveat
 
