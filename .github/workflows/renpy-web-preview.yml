@@ -30,7 +30,7 @@ jobs:
       pages: write
       id-token: write
     env:
-      RENPY_VERSION: \${{ inputs.renpy_version || '8.6.2' }}
+      RENPY_VERSION: ${{ inputs.renpy_version || '8.6.2' }}
 
     steps:
       - name: Check out repository
@@ -46,18 +46,18 @@ jobs:
         shell: bash
         run: |
           mapfile -t archives < <(find renpy-web-preview/source -maxdepth 1 -type f -iname '*.zip' -print | sort)
-          if [ "\${#archives[@]}" -ne 1 ]; then
-            echo "::error::Expected exactly one ZIP in renpy-web-preview/source/, found \${#archives[@]}."
+          if [ "${#archives[@]}" -ne 1 ]; then
+            echo "::error::Expected exactly one ZIP in renpy-web-preview/source/, found ${#archives[@]}."
             echo "Upload one Windows game ZIP to renpy-web-preview/source/ and retry."
             exit 1
           fi
-          echo "path=\${archives[0]}" >> "$GITHUB_OUTPUT"
-          echo "Using \${archives[0]}"
+          echo "path=${archives[0]}" >> "$GITHUB_OUTPUT"
+          echo "Using ${archives[0]}"
 
       - name: Prepare Ren'Py project from ZIP
         run: |
           python renpy-web-preview/tools/prepare_archive.py \
-            --archive "\${{ steps.archive.outputs.path }}" \
+            --archive "${{ steps.archive.outputs.path }}" \
             --extract-to "$RUNNER_TEMP/renpy-input" \
             --output "$RUNNER_TEMP/renpy-project"
 
@@ -127,7 +127,7 @@ jobs:
       id-token: write
     environment:
       name: github-pages
-      url: \${{ steps.deployment.outputs.page_url }}
+      url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - name: Deploy to GitHub Pages
         id: deployment
