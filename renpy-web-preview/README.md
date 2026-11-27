@@ -30,6 +30,10 @@ The converter looks for a directory named `game/` containing Ren'Py game data su
 
 This is a best-effort conversion path. A Windows executable by itself is not enough. If the ZIP has no game data folder, or if the game relies on unsupported native extensions, a browser build may not be possible without the original project sources or additional changes.
 
+## One-time GitHub Pages setup
+
+Before the first ZIP upload, open this repository's **Settings → Pages** and set **Build and deployment → Source** to **GitHub Actions**. The workflow uses the GitHub-provided token, so Pages must be enabled in the repository settings first.
+
 ## Output
 
 The generated web build is published through GitHub Pages. The Pages URL appears in the successful deployment run under **Actions → Deploy Ren'Py Web Preview**.
