@@ -6,6 +6,8 @@ on:
       - main
     paths:
       - "renpy-web-preview/source/**"
+      - "renpy-web-preview/tools/**"
+      - ".github/workflows/renpy-web-preview.yml"
   release:
     types: [published]
   workflow_dispatch:
@@ -128,7 +130,9 @@ jobs:
       - name: Build web distribution
         run: |
           mkdir -p "$RUNNER_TEMP/renpy-web-output"
-          "$SDK_DIR/renpy.sh" launcher web_build \
+          # Resolve RenPy launcher from the SDK directory.
+          cd "$SDK_DIR"
+          ./renpy.sh launcher web_build \
             "$RUNNER_TEMP/renpy-project" \
             --destination "$RUNNER_TEMP/renpy-web-output"
 
