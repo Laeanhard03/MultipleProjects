@@ -72,15 +72,15 @@ The web build includes a browser-local save patch. It flushes Ren'Py's save dire
 Ren'Py's web menu includes **Export saves** and **Import saves**. Use Export saves periodically as a backup; Import saves can restore that backup in another browser. Browser-local saves normally stay with the same device and browser profile. Clearing Safari website data, using private browsing, or browser storage eviction can remove them. This is not yet automatic cross-device cloud sync.
 
 After the preview is live, verify persistence by creating a manual save, closing/reloading the page, and confirming the save slot is still present. We will treat saving as unverified until that iPhone/Safari test passes.
-## One-time GitHub Pages setup
+## GitHub Pages fallback
 
-Before the first ZIP upload, open this repository's **Settings → Pages** and set **Build and deployment → Source** to **GitHub Actions**. The workflow uses the GitHub-provided token, so Pages must be enabled in the repository settings first.
+GitHub Pages is only an option when the complete generated site is under 1 GB and `publish_to_pages` is explicitly enabled. The current build is about 2.3 GB, so do not enable Pages for this game; use Cloudflare R2 instead.
 
 ## Output
 
-The generated web build is published through GitHub Pages. The Pages URL appears in the successful deployment run under **Actions → Deploy Ren'Py Web Preview**.
+When the R2 secrets and `CF_R2_PUBLIC_URL` repository variable are configured, the workflow uploads the generated site to the public bucket and prints the `/index.html` preview URL in the successful Actions run summary.
 
-GitHub Pages has a published-site size limit of 1 GB. A large game's web export may exceed this; if it does, the build will need a different static host/object-storage target rather than trying to put the game binaries into Git.
+If R2 credentials are not configured, the browser build still completes but the public upload step is skipped. No preview URL is created until the R2 bucket is configured.
 
 ## Important
 
