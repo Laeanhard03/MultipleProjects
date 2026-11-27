@@ -46,18 +46,27 @@ The converter looks for a directory named `game/` containing Ren'Py game data su
 
 This is a best-effort conversion path. A Windows executable by itself is not enough. If the ZIP has no game data folder, or if the game relies on unsupported native extensions, a browser build may not be possible without the original project sources or additional changes.
 
-## Public hosting with Hugging Face Static Spaces
+## Public hosting with Cloudflare Pages Free (no R2)
 
-The generated browser build is about 2.3 GB, so GitHub Pages is too small for this game. The preview is configured to publish to the public Hugging Face Static Space [Laeanhardt/renpy-web-preview](https://huggingface.co/spaces/Laeanhardt/renpy-web-preview).
+We are using Cloudflare Pages as the static host, not Cloudflare R2. Pages is available on Cloudflare's Free plan without adding a payment method. The project will be named `renpy-web-preview-laeanhardt` and the resulting URL will be:
 
-1. Create a public Space using the **Static** SDK.
-2. Create a Hugging Face access token with **Write** permission.
-3. Add the token as the GitHub repository Actions secret named `HF_TOKEN`.
-4. Run **Actions → Deploy Ren'Py Web Preview → Run workflow**. The workflow rebuilds the browser version, applies the browser save-persistence patch, writes the required `sdk: static` README metadata, and uploads the complete `site/` folder to the Space.
+`https://renpy-web-preview-laeanhardt.pages.dev`
 
-The workflow uses the official Hugging Face Hub Python client with Xet support. Large uploads are chunked and can resume when the same upload is rerun. The Space must be public for the preview URL to be publicly playable.
+Cloudflare Pages Free has a maximum of 20,000 files and a maximum individual asset size of 25 MiB. It does not document a total site-size limit on its Pages limits page. To fit the per-file restriction, the workflow safely extracts the game's RPA-3.0 archive using `rpx-kit`, then creates/preserves Ren'Py progressive-download rules so large images, music, and voice files are separate on-demand assets rather than bundled into one large `game.zip`. Before deployment, the workflow checks that all files are within 25 MiB and the site has no more than 20,000 files.
 
-Hugging Face Static Spaces are free and do not require paid compute. However, free public storage is best-effort, not a guaranteed 2.3 GB quota. The current build may be accepted, but Hugging Face may limit or reject a large public repository. The workflow will report upload errors if that happens. See [Static HTML Spaces](https://huggingface.co/docs/hub/spaces-sdks-static), [Storage limits](https://huggingface.co/docs/hub/main/en/storage-limits), and [Upload files to the Hub](https://huggingface.co/docs/huggingface_hub/guides/upload).
+### Connect GitHub Actions to Cloudflare Pages
+
+1. In Cloudflare, open **Workers & Pages** and create a Free API token from [API Tokens](https://dash.cloudflare.com/profile/api-tokens).
+2. Choose **Create Custom Token**. Give it **Account → Cloudflare Pages → Edit** permission. Do not add R2 or billing permissions.
+3. Find your Cloudflare **Account ID** in the dashboard's account overview.
+4. In GitHub repository **Settings → Secrets and variables → Actions**, add:
+   - `CLOUDFLARE_API_TOKEN` — the API token.
+   - `CLOUDFLARE_ACCOUNT_ID` — your account ID.
+5. Run **Actions → Deploy Ren'Py Web Preview → Run workflow**. The workflow creates the Pages project if it does not exist, then deploys the `site/` folder using Wrangler.
+
+Do not paste the API token in chat. The deployment is public, so only publish game files you have the right to redistribute.
+
+Official guides: [Cloudflare Pages limits](https://developers.cloudflare.com/pages/platform/limits/) · [Wrangler direct uploads in CI](https://developers.cloudflare.com/pages/how-to/use-direct-upload-with-continuous-integration/) · [Wrangler Pages commands](https://developers.cloudflare.com/workers/wrangler/commands/pages/).
 
 ## Saving progress
 
@@ -66,13 +75,9 @@ The web build includes a browser-local save patch. It flushes Ren'Py's save dire
 Ren'Py's web menu includes **Export saves** and **Import saves**. Use Export saves periodically as a backup; Import saves can restore that backup in another browser. Browser-local saves normally stay with the same device and browser profile. Clearing Safari website data, using private browsing, or browser storage eviction can remove them. This is not yet automatic cross-device cloud sync.
 
 After the preview is live, verify persistence by creating a manual save, closing/reloading the page, and confirming the save slot is still present. We will treat saving as unverified until that iPhone/Safari test passes.
-## GitHub Pages fallback
-
-GitHub Pages is only an option when the complete generated site is under 1 GB and `publish_to_pages` is explicitly enabled. The current build is about 2.3 GB, so do not enable Pages for this game; use Cloudflare R2 instead.
-
 ## Output
 
-When the `HF_TOKEN` repository secret is configured and the public Space is writable, the workflow uploads the generated site and prints both the Hugging Face Space page and its direct player URL in the successful Actions run summary. The upload can take time because the game build is about 2.3 GB.
+When the `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` repository secrets are configured, the workflow deploys the validated static build to Cloudflare Pages and prints the public `pages.dev` URL in the successful Actions run summary.
 
 ## Important
 
