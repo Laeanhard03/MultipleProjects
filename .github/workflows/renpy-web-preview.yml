@@ -107,6 +107,100 @@ jobs:
             --extract-to "$RUNNER_TEMP/renpy-input" \
             --output "$RUNNER_TEMP/renpy-project"
 
+      - name: Unpack Ren'Py RPA assets for progressive web delivery
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m pip install --disable-pip-version-check --quiet "rpx-kit==0.2.4"
+          python - "$RUNNER_TEMP/renpy-project/game" <<'PY'
+          from pathlib import Path
+          import hashlib
+          import shutil
+          import subprocess
+          import sys
+          import tempfile
+
+          game_root = Path(sys.argv[1]).resolve()
+          archives = sorted(game_root.rglob("*.rpa"))
+          print(f"Found {len(archives)} RPA archive(s).")
+
+          def digest(path: Path) -> str:
+              h = hashlib.sha256()
+              with path.open("rb") as f:
+                  for block in iter(lambda: f.read(1024 * 1024), b""):
+                      h.update(block)
+              return h.hexdigest()
+
+          for archive in archives:
+              with archive.open("rb") as f:
+                  header = f.read(8)
+              if header != b"RPA-3.0 ":
+                  raise SystemExit(
+                      f"Unsupported RPA header in {archive.name}: {header!r}. "
+                      "This safe extraction path supports RPA-3.0 only."
+                  )
+
+              with tempfile.TemporaryDirectory(prefix="renpy-rpa-") as temp_name:
+                  temp_root = Path(temp_name).resolve()
+                  print(f"Extracting {archive.name} with the restricted-unpickler rpx-kit...")
+                  subprocess.run(
+                      ["rpx-kit", str(archive), "-o", str(temp_root)],
+                      check=True,
+                  )
+                  extracted = sorted(p for p in temp_root.rglob("*") if p.is_file())
+                  if not extracted:
+                      raise SystemExit(f"No files were extracted from {archive.name}.")
+
+                  merged = 0
+                  for source in extracted:
+                      relative = source.relative_to(temp_root)
+                      if relative.is_absolute() or ".." in relative.parts:
+                          raise SystemExit(f"Unsafe archive path: {relative}")
+                      target = (game_root / relative).resolve()
+                      if target != game_root and game_root not in target.parents:
+                          raise SystemExit(f"Archive path escapes game directory: {relative}")
+                      if target.exists():
+                          if not target.is_file() or digest(target) != digest(source):
+                              raise SystemExit(
+                                  f"Conflicting loose file already exists: {target}"
+                              )
+                          continue
+                      target.parent.mkdir(parents=True, exist_ok=True)
+                      shutil.copy2(source, target)
+                      merged += 1
+
+                  # Delete the RPA only after every entry has been extracted and merged.
+                  archive.unlink()
+                  print(
+                      f"Extracted {len(extracted)} file(s); added {merged} new file(s); "
+                      f"removed packed archive {archive.name}."
+                  )
+
+          remaining = list(game_root.rglob("*.rpa"))
+          if remaining:
+              raise SystemExit(
+                  "RPA files remain after extraction: "
+                  + ", ".join(str(p.relative_to(game_root)) for p in remaining)
+              )
+          PY
+
+      - name: Configure progressive downloads
+        shell: bash
+        run: |
+          set -euo pipefail
+          RULES="$RUNNER_TEMP/renpy-project/progressive_download.txt"
+          if [ ! -f "$RULES" ]; then
+            cat > "$RULES" <<'RULES'
+          # RenPyWeb progressive download rules - first match applies
+          - image game/gui/**
+          + image game/**
+          + music game/**
+          + voice game/**
+          RULES
+          fi
+          echo "Using progressive download rules:"
+          cat "$RULES"
+
       - name: Download Ren'Py SDK
         shell: bash
         run: |
@@ -163,140 +257,86 @@ jobs:
         run: |
           set -euo pipefail
           python renpy-web-preview/tools/patch_web_persistence.py --web-root site
-      - name: Inspect generated web distribution
+      - name: Inspect and validate Cloudflare Pages assets
         shell: bash
         run: |
           set -euo pipefail
-          python - "$RUNNER_TEMP/renpy-web-output" <<'PY'
+          python - site <<'PY'
           from pathlib import Path
           import sys
+
           root = Path(sys.argv[1])
           files = [p for p in root.rglob("*") if p.is_file()]
-          print(f"Web output: {len(files)} files; {sum(p.stat().st_size for p in files):,} bytes")
-          totals = {}
-          for p in files:
-              suffix = p.suffix.lower() or "[no extension]"
-              totals[suffix] = totals.get(suffix, 0) + p.stat().st_size
-          print("Size by extension:")
-          for suffix, size in sorted(totals.items(), key=lambda x: x[1], reverse=True):
-              print(f"  {suffix}: {size:,} bytes")
+          total = sum(p.stat().st_size for p in files)
+          print(f"Pages output: {len(files)} files; {total:,} bytes")
           print("Largest 40 files:")
-          for p in sorted(files, key=lambda p: p.stat().st_size, reverse=True)[:40]:
+          largest = sorted(files, key=lambda p: p.stat().st_size, reverse=True)[:40]
+          for p in largest:
               print(f"  {p.stat().st_size:>14,}  {p.relative_to(root)}")
+
+          max_file = 25 * 1024 * 1024
+          oversized = [p for p in files if p.stat().st_size > max_file]
+          if len(files) > 20_000:
+              raise SystemExit(
+                  f"Cloudflare Pages Free supports at most 20,000 files; found {len(files)}."
+              )
+          if oversized:
+              details = "\n".join(
+                  f"  {p.stat().st_size:,} bytes  {p.relative_to(root)}"
+                  for p in sorted(oversized, key=lambda p: p.stat().st_size, reverse=True)[:20]
+              )
+              raise SystemExit(
+                  "Cloudflare Pages Free has a 25 MiB per-file limit. "
+                  f"{len(oversized)} file(s) exceed it:\n{details}\n"
+                  "Check that the RPA assets were extracted and progressive_download.txt rules matched."
+              )
+          if not (root / "index.html").is_file():
+              raise SystemExit("index.html is missing from the Pages output.")
+          print("Cloudflare Pages file-count and per-file size limits passed.")
           PY
 
-      - name: Publish browser build to Hugging Face Static Space
-        id: hf_publish
+      - name: Publish browser build to Cloudflare Pages Free
+        id: pages_publish
         shell: bash
         env:
-          HF_TOKEN: ${{ secrets.HF_TOKEN }}
-          HF_SPACE_ID: Laeanhardt/renpy-web-preview
-          HF_XET_HIGH_PERFORMANCE: "1"
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
           set -euo pipefail
-          if [ -z "$HF_TOKEN" ]; then
-            echo "::error::Missing HF_TOKEN. Add a Hugging Face write token under repository Settings → Secrets and variables → Actions."
-            exit 1
+          PROJECT_NAME="renpy-web-preview-laeanhardt"
+          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "::notice::Cloudflare Pages credentials are not configured; the build passed but deployment was skipped."
+            echo "published=false" >> "$GITHUB_OUTPUT"
+            exit 0
           fi
 
-          # Static Spaces read their SDK configuration from README front matter.
-          cat > site/README.md <<'SPACE_README'
-          ---
-          title: Ren'Py Web Preview
-          emoji: 🎮
-          colorFrom: purple
-          colorTo: blue
-          sdk: static
-          app_file: index.html
-          pinned: false
-          ---
-
-          Browser-playable Ren'Py build. Progress is saved in this browser's local storage.
-          SPACE_README
-
-          python -m pip install --disable-pip-version-check --quiet --upgrade "huggingface_hub[hf_xet]"
-          python - <<'PY'
-          import os
-          from huggingface_hub import HfApi
-
-          repo_id = os.environ["HF_SPACE_ID"]
-          token = os.environ["HF_TOKEN"]
-          api = HfApi(token=token)
-
-          # Ensure the target Space exists and uses the free static SDK.
-          api.create_repo(
-              repo_id=repo_id,
-              repo_type="space",
-              space_sdk="static",
-              private=False,
-              exist_ok=True,
-          )
-          info = api.space_info(repo_id=repo_id, token=token)
-          sdk = getattr(info, "sdk", None)
-          if sdk and sdk != "static":
-              raise RuntimeError(
-                  f"Target Space uses SDK {sdk!r}, not 'static'. Change its Space SDK to Static."
-              )
-          if getattr(info, "private", False):
-              raise RuntimeError(
-                  "Target Space is private. Set its visibility to Public before deploying."
-              )
-
-          commit = api.upload_folder(
-              folder_path="site",
-              repo_id=repo_id,
-              repo_type="space",
-              commit_message="Deploy Ren'Py browser preview",
-          )
-
-          space_url = f"https://huggingface.co/spaces/{repo_id}"
-          subdomain = getattr(info, "subdomain", None)
-          direct_url = f"https://{subdomain}.hf.space/" if subdomain else space_url
-          summary = [
-              "### Hugging Face browser preview upload completed",
-              "",
-              f"Space page: {space_url}",
-              f"Direct player URL: {direct_url}",
-              "",
-              "The Space upload completed. Confirm the Space has finished serving, then test it in Safari.",
-          ]
-          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as f:
-              f.write("\n".join(summary) + "\n")
-          print(f"Uploaded static browser build to {repo_id}")
-          print(f"Space page: {space_url}")
-          print(f"Direct player URL: {direct_url}")
+          echo "Checking whether the Cloudflare Pages project exists..."
+          if ! npx --yes wrangler@4 pages project create "$PROJECT_NAME" --production-branch main; then
+            echo "Project creation did not succeed; checking whether it already exists..."
+            npx --yes wrangler@4 pages project list --json > "$RUNNER_TEMP/pages-projects.json"
+            python - "$RUNNER_TEMP/pages-projects.json" "$PROJECT_NAME" <<'PY'
+          import json, sys
+          from pathlib import Path
+          data = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+          name = sys.argv[2]
+          if isinstance(data, dict):
+              data = data.get("result", data.get("projects", []))
+          if not isinstance(data, list) or not any(
+              isinstance(item, dict) and item.get("name") == name for item in data
+          ):
+              raise SystemExit(f"Cloudflare Pages project {name!r} was not found.")
+          print(f"Found existing Pages project: {name}")
           PY
-      - name: Check GitHub Pages size limit
-        if: ${{ inputs.publish_to_pages }}
-        run: |
-          set -euo pipefail
-          bytes="$(du -sb site | awk '{print $1}')"
-          if [ "$bytes" -gt 1000000000 ]; then
-            echo "::error::Generated site is ${bytes} bytes; GitHub Pages permits at most 1 GB. Use object storage hosting instead."
-            exit 1
           fi
-      - name: Configure GitHub Pages
-        if: ${{ inputs.publish_to_pages }}
-        uses: actions/configure-pages@v6
 
-      - name: Upload Pages artifact
-        if: ${{ inputs.publish_to_pages }}
-        uses: actions/upload-pages-artifact@v4
-        with:
-          path: site
+          PREVIEW_URL="https://${PROJECT_NAME}.pages.dev"
+          npx --yes wrangler@4 pages deploy site             --project-name "$PROJECT_NAME"             --branch main             --commit-hash "$GITHUB_SHA"             --commit-message "Ren'Py browser preview $GITHUB_SHA"
 
-  deploy:
-    if: ${{ inputs.publish_to_pages }}
-    name: Deploy browser preview
-    needs: build
-    runs-on: ubuntu-latest
-    permissions:
-      pages: write
-      id-token: write
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    steps:
-      - name: Deploy to GitHub Pages
-        id: deployment
-        uses: actions/deploy-pages@v4
+          echo "published=true" >> "$GITHUB_OUTPUT"
+          echo "preview_url=$PREVIEW_URL" >> "$GITHUB_OUTPUT"
+          {
+            echo "### Cloudflare Pages browser preview"
+            echo
+            echo "$PREVIEW_URL"
+          } >> "$GITHUB_STEP_SUMMARY"
+
