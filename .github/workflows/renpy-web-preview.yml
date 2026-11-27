@@ -185,55 +185,87 @@ jobs:
               print(f"  {p.stat().st_size:>14,}  {p.relative_to(root)}")
           PY
 
-      - name: Publish temporary preview to Cloudflare R2
-        id: r2_publish
+      - name: Publish browser build to Hugging Face Static Space
+        id: hf_publish
         shell: bash
         env:
-          R2_ACCOUNT_ID: ${{ secrets.CF_R2_ACCOUNT_ID }}
-          R2_BUCKET: ${{ secrets.CF_R2_BUCKET }}
-          R2_ACCESS_KEY_ID: ${{ secrets.CF_R2_ACCESS_KEY_ID }}
-          R2_SECRET_ACCESS_KEY: ${{ secrets.CF_R2_SECRET_ACCESS_KEY }}
-          R2_PUBLIC_URL: ${{ vars.CF_R2_PUBLIC_URL }}
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          HF_SPACE_ID: Laeanhardt/renpy-web-preview
+          HF_XET_HIGH_PERFORMANCE: "1"
         run: |
           set -euo pipefail
-          if [ -z "$R2_ACCOUNT_ID" ] || [ -z "$R2_BUCKET" ] || [ -z "$R2_ACCESS_KEY_ID" ] || [ -z "$R2_SECRET_ACCESS_KEY" ]; then
-            echo "::notice::Cloudflare R2 credentials are not configured yet; build completed but public upload was skipped."
-            echo "published=false" >> "$GITHUB_OUTPUT"
-            exit 0
+          if [ -z "$HF_TOKEN" ]; then
+            echo "::error::Missing HF_TOKEN. Add a Hugging Face write token under repository Settings → Secrets and variables → Actions."
+            exit 1
           fi
 
-          if ! command -v aws >/dev/null 2>&1; then
-            python -m pip install --disable-pip-version-check --quiet awscli
-          fi
-          export AWS_ACCESS_KEY_ID="$R2_ACCESS_KEY_ID"
-          export AWS_SECRET_ACCESS_KEY="$R2_SECRET_ACCESS_KEY"
-          export AWS_DEFAULT_REGION=auto
-          export AWS_EC2_METADATA_DISABLED=true
-          ENDPOINT="https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com"
-          aws configure set default.s3.multipart_threshold 64MB
-          aws configure set default.s3.multipart_chunksize 64MB
-          aws configure set default.s3.addressing_style path
+          # Static Spaces read their SDK configuration from README front matter.
+          cat > site/README.md <<'SPACE_README'
+          ---
+          title: Ren'Py Web Preview
+          emoji: 🎮
+          colorFrom: purple
+          colorTo: blue
+          sdk: static
+          app_file: index.html
+          pinned: false
+          ---
 
-          echo "Uploading the browser build to the dedicated R2 bucket..."
-          aws s3 sync site/ "s3://${R2_BUCKET}/" \
-            --endpoint-url "$ENDPOINT" \
-            --cache-control "public,max-age=86400" \
-            --only-show-errors --no-progress
-          aws s3 cp site/index.html "s3://${R2_BUCKET}/index.html" \
-            --endpoint-url "$ENDPOINT" \
-            --content-type "text/html; charset=utf-8" \
-            --cache-control "no-cache" \
-            --only-show-errors
+          Browser-playable Ren'Py build. Progress is saved in this browser's local storage.
+          SPACE_README
 
-          echo "published=true" >> "$GITHUB_OUTPUT"
-          if [ -n "$R2_PUBLIC_URL" ]; then
-            PREVIEW_URL="${R2_PUBLIC_URL%/}/index.html"
-            curl --fail --silent --show-error --head "$PREVIEW_URL" >/dev/null
-            echo "preview_url=$PREVIEW_URL" >> "$GITHUB_OUTPUT"
-            { echo "### Temporary public browser preview"; echo; echo "$PREVIEW_URL"; } >> "$GITHUB_STEP_SUMMARY"
-          else
-            echo "::notice::Upload completed. Add the repository variable CF_R2_PUBLIC_URL with the bucket's public r2.dev base URL to display the preview link."
-          fi
+          python -m pip install --disable-pip-version-check --quiet --upgrade "huggingface_hub[hf_xet]"
+          python - <<'PY'
+          import os
+          from huggingface_hub import HfApi
+
+          repo_id = os.environ["HF_SPACE_ID"]
+          token = os.environ["HF_TOKEN"]
+          api = HfApi(token=token)
+
+          # Ensure the target Space exists and uses the free static SDK.
+          api.create_repo(
+              repo_id=repo_id,
+              repo_type="space",
+              space_sdk="static",
+              private=False,
+              exist_ok=True,
+          )
+          info = api.space_info(repo_id=repo_id, token=token)
+          sdk = getattr(info, "sdk", None)
+          if sdk and sdk != "static":
+              raise RuntimeError(
+                  f"Target Space uses SDK {sdk!r}, not 'static'. Change its Space SDK to Static."
+              )
+          if getattr(info, "private", False):
+              raise RuntimeError(
+                  "Target Space is private. Set its visibility to Public before deploying."
+              )
+
+          commit = api.upload_folder(
+              folder_path="site",
+              repo_id=repo_id,
+              repo_type="space",
+              commit_message="Deploy Ren'Py browser preview",
+          )
+
+          space_url = f"https://huggingface.co/spaces/{repo_id}"
+          subdomain = getattr(info, "subdomain", None)
+          direct_url = f"https://{subdomain}.hf.space/" if subdomain else space_url
+          summary = [
+              "### Hugging Face browser preview upload completed",
+              "",
+              f"Space page: {space_url}",
+              f"Direct player URL: {direct_url}",
+              "",
+              "The Space upload completed. Confirm the Space has finished serving, then test it in Safari.",
+          ]
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as f:
+              f.write("\n".join(summary) + "\n")
+          print(f"Uploaded static browser build to {repo_id}")
+          print(f"Space page: {space_url}")
+          print(f"Direct player URL: {direct_url}")
+          PY
       - name: Check GitHub Pages size limit
         if: ${{ inputs.publish_to_pages }}
         run: |
