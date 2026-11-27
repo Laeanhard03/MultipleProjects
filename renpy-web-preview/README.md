@@ -46,24 +46,18 @@ The converter looks for a directory named `game/` containing Ren'Py game data su
 
 This is a best-effort conversion path. A Windows executable by itself is not enough. If the ZIP has no game data folder, or if the game relies on unsupported native extensions, a browser build may not be possible without the original project sources or additional changes.
 
-## Temporary public hosting with Cloudflare R2
+## Public hosting with Hugging Face Static Spaces
 
-The current browser build is about 2.3 GB, so it is too large for GitHub Pages. The workflow can publish it to a dedicated Cloudflare R2 bucket instead. The bucket must be explicitly public for the temporary preview; anyone with the preview URL can access the game files.
+The generated browser build is about 2.3 GB, so GitHub Pages is too small for this game. The preview is configured to publish to the public Hugging Face Static Space [Laeanhardt/renpy-web-preview](https://huggingface.co/spaces/Laeanhardt/renpy-web-preview).
 
-1. In Cloudflare, create an R2 bucket named `renpy-web-preview` (Standard storage).
-2. Create an R2 API token with **Object Read & Write** access scoped only to that bucket. Copy its Access Key ID and Secret Access Key.
-3. In the bucket settings, enable its public `r2.dev` development URL. Copy the assigned public base URL.
-4. In GitHub repository **Settings → Secrets and variables → Actions → New repository secret**, add:
-   - `CF_R2_ACCOUNT_ID` — Cloudflare account ID.
-   - `CF_R2_BUCKET` — bucket name (`renpy-web-preview`).
-   - `CF_R2_ACCESS_KEY_ID` — R2 token Access Key ID.
-   - `CF_R2_SECRET_ACCESS_KEY` — R2 token Secret Access Key.
-5. Under the repository **Variables** tab, add `CF_R2_PUBLIC_URL` with the public `r2.dev` base URL (do not append `/index.html`).
-6. Run **Actions → Deploy Ren'Py Web Preview → Run workflow**. The workflow will build, patch browser save persistence, upload the files using multipart transfer, and print the public `/index.html` URL in the run summary.
+1. Create a public Space using the **Static** SDK.
+2. Create a Hugging Face access token with **Write** permission.
+3. Add the token as the GitHub repository Actions secret named `HF_TOKEN`.
+4. Run **Actions → Deploy Ren'Py Web Preview → Run workflow**. The workflow rebuilds the browser version, applies the browser save-persistence patch, writes the required `sdk: static` README metadata, and uploads the complete `site/` folder to the Space.
 
-Do not put R2 credentials in chat, source files, or ordinary repository variables. Keep the R2 token restricted to this one bucket. This workflow uses the S3-compatible multipart API because the main `game.zip` object is over 2 GB.
+The workflow uses the official Hugging Face Hub Python client with Xet support. Large uploads are chunked and can resume when the same upload is rerun. The Space must be public for the preview URL to be publicly playable.
 
-Cloudflare R2 currently includes 10 GB-month of Standard storage and free internet egress each month. The 2.3 GB build fits within the storage allowance if the account's other R2 usage does not consume it; request charges and usage beyond the free tier may still apply. The `r2.dev` URL is intended for development/testing and is rate-limited, so this is a temporary preview target rather than a permanent production host: [R2 pricing](https://developers.cloudflare.com/r2/pricing/) · [Public buckets](https://developers.cloudflare.com/r2/buckets/public-buckets/) · [Upload limits](https://developers.cloudflare.com/r2/platform/limits/).
+Hugging Face Static Spaces are free and do not require paid compute. However, free public storage is best-effort, not a guaranteed 2.3 GB quota. The current build may be accepted, but Hugging Face may limit or reject a large public repository. The workflow will report upload errors if that happens. See [Static HTML Spaces](https://huggingface.co/docs/hub/spaces-sdks-static), [Storage limits](https://huggingface.co/docs/hub/main/en/storage-limits), and [Upload files to the Hub](https://huggingface.co/docs/huggingface_hub/guides/upload).
 
 ## Saving progress
 
@@ -78,9 +72,7 @@ GitHub Pages is only an option when the complete generated site is under 1 GB an
 
 ## Output
 
-When the R2 secrets and `CF_R2_PUBLIC_URL` repository variable are configured, the workflow uploads the generated site to the public bucket and prints the `/index.html` preview URL in the successful Actions run summary.
-
-If R2 credentials are not configured, the browser build still completes but the public upload step is skipped. No preview URL is created until the R2 bucket is configured.
+When the `HF_TOKEN` repository secret is configured and the public Space is writable, the workflow uploads the generated site and prints both the Hugging Face Space page and its direct player URL in the successful Actions run summary. The upload can take time because the game build is about 2.3 GB.
 
 ## Important
 
