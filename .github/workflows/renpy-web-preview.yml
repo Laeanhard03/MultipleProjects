@@ -353,7 +353,7 @@ jobs:
         env:
           HF_S3_CREDENTIALS: ${{ secrets.HF_S3_CREDENTIALS }}
           HF_S3_NAMESPACE: Laeanhardt
-          HF_S3_BUCKET: renpy-web-preview
+          HF_S3_BUCKET: game
         run: |
           set -euo pipefail
           python -m pip install --disable-pip-version-check --quiet "boto3>=1.36"
@@ -364,7 +364,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          PLAYER_URL="https://huggingface.co/buckets/Laeanhardt/renpy-web-preview/resolve/index.html"
+          PLAYER_URL="https://huggingface.co/buckets/Laeanhardt/game/resolve/index.html"
           STATUS="$(curl --silent --show-error --location --max-time 90 --output /dev/null --write-out '%{http_code}' "$PLAYER_URL")"
           echo "Public player HTTP status: $STATUS"
           if [ "$STATUS" != "200" ]; then
