@@ -46,27 +46,53 @@ The converter looks for a directory named `game/` containing Ren'Py game data su
 
 This is a best-effort conversion path. A Windows executable by itself is not enough. If the ZIP has no game data folder, or if the game relies on unsupported native extensions, a browser build may not be possible without the original project sources or additional changes.
 
-## Public hosting with Cloudflare Pages Free (no R2)
+## Public hosting with a Hugging Face Storage Bucket
 
-We are using Cloudflare Pages as the static host, not Cloudflare R2. Pages is available on Cloudflare's Free plan without adding a payment method. The project will be named `renpy-web-preview-laeanhardt` and the resulting URL will be:
+The public Static Space `Laeanhardt/renpy-web-preview` cannot hold this build because the free Space limit is 1 GB. The Cloud Computer project already uses Hugging Face's S3-compatible Storage Bucket API successfully. For the game, use a **separate public bucket** named `renpy-web-preview`; do not change the visibility of the Cloud Computer's private `workspace` bucket.
 
-`https://renpy-web-preview-laeanhardt.pages.dev`
+### Create the public bucket
 
-Cloudflare Pages Free has a maximum of 20,000 files and a maximum individual asset size of 25 MiB. It does not document a total site-size limit on its Pages limits page. To fit the per-file restriction, the workflow safely extracts the game's RPA-3.0 archive using `rpx-kit`, then creates/preserves Ren'Py progressive-download rules so large images, music, and voice files are separate on-demand assets rather than bundled into one large `game.zip`. Before deployment, the workflow checks that all files are within 25 MiB and the site has no more than 20,000 files.
+1. Open [Hugging Face — New Bucket](https://huggingface.co/new-bucket).
+2. Owner: `Laeanhardt`.
+3. Bucket name: `renpy-web-preview`.
+4. Visibility: **Public**.
+5. Create the bucket.
 
-### Connect GitHub Actions to Cloudflare Pages
+A public bucket makes every uploaded game file readable by anyone. Only publish the game if you have the right to redistribute it. Keep the separate `workspace` bucket private because it stores Cloud Computer files.
 
-1. In Cloudflare, open **Workers & Pages** and create a Free API token from [API Tokens](https://dash.cloudflare.com/profile/api-tokens).
-2. Choose **Create Custom Token**. Give it **Account → Cloudflare Pages → Edit** permission. Do not add R2 or billing permissions.
-3. Find your Cloudflare **Account ID** in the dashboard's account overview.
-4. In GitHub repository **Settings → Secrets and variables → Actions**, add:
-   - `CLOUDFLARE_API_TOKEN` — the API token.
-   - `CLOUDFLARE_ACCOUNT_ID` — your account ID.
-5. Run **Actions → Deploy Ren'Py Web Preview → Run workflow**. The workflow creates the Pages project if it does not exist, then deploys the `site/` folder using Wrangler.
+### Generate S3 credentials with the correct scope
 
-Do not paste the API token in chat. The deployment is public, so only publish game files you have the right to redistribute.
+Hugging Face S3 credentials inherit the permissions and resource scope of the fine-grained access token used to generate them.
 
-Official guides: [Cloudflare Pages limits](https://developers.cloudflare.com/pages/platform/limits/) · [Wrangler direct uploads in CI](https://developers.cloudflare.com/pages/how-to/use-direct-upload-with-continuous-integration/) · [Wrangler Pages commands](https://developers.cloudflare.com/workers/wrangler/commands/pages/).
+1. Open [Hugging Face Access Tokens](https://huggingface.co/settings/tokens).
+2. Use a fine-grained token with **Write** access to the `Laeanhardt/renpy-web-preview` bucket. To continue reusing the same credential pair in the Cloud Computer, include **both** `workspace` and `renpy-web-preview` in that token's allowed bucket scope.
+3. From the token's menu, choose **Generate S3 credentials**. The access key starts with `HFAK`.
+4. In this repository, open [Settings → Secrets and variables → Actions](https://github.com/Laeanhard03/MultipleProjects/settings/secrets/actions) and add a repository secret named `HF_S3_CREDENTIALS`.
+5. Paste exactly two lines into its value: access key ID on line 1 and secret access key on line 2. Never paste either value into chat or commit it to the repository.
+
+GitHub Actions secrets are repository-specific. The Cloud Computer repository's `HF_S3_CREDENTIALS` secret is not automatically available to this repository; add the same fresh credential pair here. If you regenerate the pair after changing token scopes, update the secret in both repositories so both projects keep working.
+
+### Publish
+
+1. Open [Actions → Deploy Ren'Py Web Preview](https://github.com/Laeanhard03/MultipleProjects/actions/workflows/renpy-web-preview.yml).
+2. Tap **Run workflow**.
+3. Keep `renpy_version` at the tested SDK version unless the game requires another version.
+4. Set `publish_to_hf_bucket` to **true**. Leave `publish_to_pages` false.
+5. Start the workflow.
+
+The uploader uses the Hugging Face namespace endpoint `https://Laeanhardt.s3.hf.co`, region `us-east-1`, path-style addressing, and Hugging Face's required checksum configuration. It uploads the `site/` directory to the dedicated public bucket, preserves MIME types for browser files, and verifies the uploaded `index.html` object. The workflow then checks that the public player URL returns HTTP 200.
+
+Expected bucket page:
+
+`https://huggingface.co/buckets/Laeanhardt/renpy-web-preview`
+
+Expected player URL:
+
+`https://huggingface.co/buckets/Laeanhardt/renpy-web-preview/resolve/index.html`
+
+### Free storage caveat
+
+Hugging Face lists free-account public storage as **best-effort**, not a fixed guaranteed quota. It asks users to use more than the first few GB responsibly and notes that substantial storage may require a paid plan. This build is about 2.3 GB, so the upload is a reasonable test but acceptance and long-term availability are not guaranteed. See [Storage limits](https://huggingface.co/docs/hub/storage-limits) and [S3 compatibility](https://huggingface.co/docs/hub/storage-buckets-s3).
 
 ## Saving progress
 
