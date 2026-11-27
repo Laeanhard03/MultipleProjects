@@ -6,8 +6,14 @@ on:
       - main
     paths:
       - "renpy-web-preview/source/**"
+  release:
+    types: [published]
   workflow_dispatch:
     inputs:
+      archive_url:
+        description: "Optional public ZIP URL (Google Drive share link or direct download URL)"
+        required: false
+        type: string
       renpy_version:
         description: "Ren'Py SDK version (must match the game when possible)"
         required: true
@@ -31,6 +37,7 @@ jobs:
       id-token: write
     env:
       RENPY_VERSION: ${{ inputs.renpy_version || '8.6.2' }}
+      ARCHIVE_URL: ${{ inputs.archive_url || '' }}
 
     steps:
       - name: Check out repository
@@ -41,18 +48,54 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Locate uploaded game ZIP
+      - name: Download or locate game ZIP
         id: archive
         shell: bash
         run: |
-          mapfile -t archives < <(find renpy-web-preview/source -maxdepth 1 -type f -iname '*.zip' -print | sort)
-          if [ "${#archives[@]}" -ne 1 ]; then
-            echo "::error::Expected exactly one ZIP in renpy-web-preview/source/, found ${#archives[@]}."
-            echo "Upload one Windows game ZIP to renpy-web-preview/source/ and retry."
-            exit 1
+          set -euo pipefail
+          ARCHIVE="$RUNNER_TEMP/renpy-game.zip"
+
+          if [ "$GITHUB_EVENT_NAME" = "release" ]; then
+            mapfile -t urls < <(jq -r '.release.assets[] | select(.name | ascii_downcase | endswith(".zip")) | .browser_download_url' "$GITHUB_EVENT_PATH")
+            if [ "${#urls[@]}" -ne 1 ]; then
+              echo "::error::The published release must contain exactly one .zip asset; found ${#urls[@]}."
+              exit 1
+            fi
+            echo "Downloading the ZIP attached to the published GitHub Release."
+            curl --fail --location --retry 3 "${urls[0]}" --output "$ARCHIVE"
+
+          elif [ -n "$ARCHIVE_URL" ]; then
+            if [[ "$ARCHIVE_URL" == *"drive.google.com"* ]]; then
+              python -m pip install --disable-pip-version-check --quiet gdown
+              gdown --fuzzy --continue "$ARCHIVE_URL" --output "$ARCHIVE"
+            else
+              curl --fail --location --retry 3 "$ARCHIVE_URL" --output "$ARCHIVE"
+            fi
+
+          else
+            mapfile -t archives < <(find renpy-web-preview/source -maxdepth 1 -type f -iname '*.zip' -print | sort)
+            if [ "${#archives[@]}" -ne 1 ]; then
+              echo "::error::Expected exactly one ZIP in renpy-web-preview/source/, found ${#archives[@]}."
+              echo "Attach a ZIP to a GitHub Release, provide a public archive_url, or upload one ZIP to renpy-web-preview/source/."
+              exit 1
+            fi
+            cp "${archives[0]}" "$ARCHIVE"
           fi
-          echo "path=${archives[0]}" >> "$GITHUB_OUTPUT"
-          echo "Using ${archives[0]}"
+
+          python - "$ARCHIVE" <<'PY'
+          import sys, zipfile
+          path = sys.argv[1]
+          if not zipfile.is_zipfile(path):
+              raise SystemExit(f"Downloaded file is not a valid ZIP archive: {path}")
+          with zipfile.ZipFile(path) as z:
+              bad = z.testzip()
+              if bad:
+                  raise SystemExit(f"ZIP integrity check failed at member: {bad}")
+              print(f"ZIP is valid: {len(z.infolist())} entries")
+          PY
+
+          echo "path=$ARCHIVE" >> "$GITHUB_OUTPUT"
+          ls -lh "$ARCHIVE"
 
       - name: Prepare Ren'Py project from ZIP
         run: |
