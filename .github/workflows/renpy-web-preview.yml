@@ -17,6 +17,11 @@ on:
         required: true
         default: "8.6.2"
         type: string
+      publish_to_pages:
+        description: "Publish publicly to GitHub Pages (requires distribution rights)"
+        required: true
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -162,6 +167,7 @@ jobs:
           path: site
 
   deploy:
+    if: ${{ inputs.publish_to_pages }}
     name: Deploy browser preview
     needs: build
     runs-on: ubuntu-latest
