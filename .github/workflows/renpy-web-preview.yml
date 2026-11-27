@@ -1,0 +1,136 @@
+name: Deploy Ren'Py Web Preview
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "renpy-web-preview/source/**"
+  workflow_dispatch:
+    inputs:
+      renpy_version:
+        description: "Ren'Py SDK version (must match the game when possible)"
+        required: true
+        default: "8.6.2"
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: renpy-web-preview
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build browser version
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    env:
+      RENPY_VERSION: \${{ inputs.renpy_version || '8.6.2' }}
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v5
+
+      - name: Set up Python for archive preparation
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Locate uploaded game ZIP
+        id: archive
+        shell: bash
+        run: |
+          mapfile -t archives < <(find renpy-web-preview/source -maxdepth 1 -type f -iname '*.zip' -print | sort)
+          if [ "\${#archives[@]}" -ne 1 ]; then
+            echo "::error::Expected exactly one ZIP in renpy-web-preview/source/, found \${#archives[@]}."
+            echo "Upload one Windows game ZIP to renpy-web-preview/source/ and retry."
+            exit 1
+          fi
+          echo "path=\${archives[0]}" >> "$GITHUB_OUTPUT"
+          echo "Using \${archives[0]}"
+
+      - name: Prepare Ren'Py project from ZIP
+        run: |
+          python renpy-web-preview/tools/prepare_archive.py \
+            --archive "\${{ steps.archive.outputs.path }}" \
+            --extract-to "$RUNNER_TEMP/renpy-input" \
+            --output "$RUNNER_TEMP/renpy-project"
+
+      - name: Download Ren'Py SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/renpy-sdk-unpacked"
+          curl --fail --location --retry 3 \
+            "https://www.renpy.org/dl/$RENPY_VERSION/renpy-$RENPY_VERSION-sdk.tar.bz2" \
+            --output "$RUNNER_TEMP/renpy-sdk.tar.bz2"
+          tar -xjf "$RUNNER_TEMP/renpy-sdk.tar.bz2" \
+            -C "$RUNNER_TEMP/renpy-sdk-unpacked"
+          SDK_SCRIPT="$(find "$RUNNER_TEMP/renpy-sdk-unpacked" -maxdepth 4 -type f -name renpy.sh -print -quit)"
+          if [ -z "$SDK_SCRIPT" ]; then
+            echo "::error::renpy.sh was not found in the downloaded SDK."
+            exit 1
+          fi
+          echo "SDK_DIR=$(dirname "$SDK_SCRIPT")" >> "$GITHUB_ENV"
+
+      - name: Download matching Web Platform Support
+        run: |
+          curl --fail --location --retry 3 \
+            "https://www.renpy.org/dl/$RENPY_VERSION/renpy-$RENPY_VERSION-web.zip" \
+            --output "$RUNNER_TEMP/renpy-web-support.zip"
+          unzip -oq "$RUNNER_TEMP/renpy-web-support.zip" -d "$SDK_DIR"
+          chmod +x "$SDK_DIR/renpy.sh"
+
+      - name: Build web distribution
+        run: |
+          mkdir -p "$RUNNER_TEMP/renpy-web-output"
+          "$SDK_DIR/renpy.sh" launcher web_build \
+            "$RUNNER_TEMP/renpy-project" \
+            --destination "$RUNNER_TEMP/renpy-web-output"
+
+      - name: Prepare GitHub Pages files
+        shell: bash
+        run: |
+          set -euo pipefail
+          INDEX_FILE="$(find "$RUNNER_TEMP/renpy-web-output" -type f -name index.html -print -quit)"
+          if [ -z "$INDEX_FILE" ]; then
+            echo "::error::Ren'Py completed without producing index.html."
+            find "$RUNNER_TEMP/renpy-web-output" -maxdepth 4 -type f | head -100
+            exit 1
+          fi
+          WEB_DIR="$(dirname "$INDEX_FILE")"
+          mkdir -p site
+          cp -a "$WEB_DIR/." site/
+          touch site/.nojekyll
+          echo "Published files prepared from: $WEB_DIR"
+          du -sh site
+
+      - name: Configure GitHub Pages
+        uses: actions/configure-pages@v6
+        with:
+          enablement: true
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v4
+        with:
+          path: site
+
+  deploy:
+    name: Deploy browser preview
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: \${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
