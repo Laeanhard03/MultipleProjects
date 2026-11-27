@@ -38,6 +38,8 @@ Before the first ZIP upload, open this repository's **Settings → Pages** and s
 
 The generated web build is published through GitHub Pages. The Pages URL appears in the successful deployment run under **Actions → Deploy Ren'Py Web Preview**.
 
+GitHub Pages has a published-site size limit of 1 GB. A large game's web export may exceed this; if it does, the build will need a different static host/object-storage target rather than trying to put the game binaries into Git.
+
 ## Important
 
 This repository is public. Only upload game files you own or have permission to store and publish. A successful Pages deployment makes the web build publicly accessible.
