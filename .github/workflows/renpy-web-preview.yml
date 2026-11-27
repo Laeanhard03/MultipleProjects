@@ -22,6 +22,11 @@ on:
         required: true
         default: false
         type: boolean
+      publish_to_hf_bucket:
+        description: "Publish publicly to the dedicated Hugging Face Storage Bucket (requires distribution rights)"
+        required: true
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -111,7 +116,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          python -m pip install --disable-pip-version-check --quiet "rpx-kit==0.2.4"
+          python -m pip install --disable-pip-version-check --quiet "rpx-kit==0.2.6"
           python - "$RUNNER_TEMP/renpy-project/game" <<'PY'
           from pathlib import Path
           import hashlib
@@ -257,46 +262,80 @@ jobs:
         run: |
           set -euo pipefail
           python renpy-web-preview/tools/patch_web_persistence.py --web-root site
-      - name: Inspect and validate Cloudflare Pages assets
+      - name: Inspect web output
         shell: bash
         run: |
           set -euo pipefail
           python - site <<'PY'
           from pathlib import Path
           import sys
-
           root = Path(sys.argv[1])
           files = [p for p in root.rglob("*") if p.is_file()]
           total = sum(p.stat().st_size for p in files)
-          print(f"Pages output: {len(files)} files; {total:,} bytes")
-          print("Largest 40 files:")
-          largest = sorted(files, key=lambda p: p.stat().st_size, reverse=True)[:40]
-          for p in largest:
-              print(f"  {p.stat().st_size:>14,}  {p.relative_to(root)}")
+          print(f"Web output: {len(files):,} files; {total:,} bytes")
+          if not (root / "index.html").is_file():
+              raise SystemExit("index.html is missing from the web output.")
+          print("Largest 30 files:")
+          for path in sorted(files, key=lambda p: p.stat().st_size, reverse=True)[:30]:
+              print(f"  {path.stat().st_size:>14,}  {path.relative_to(root)}")
+          PY
 
-          max_file = 25 * 1024 * 1024
-          oversized = [p for p in files if p.stat().st_size > max_file]
+      - name: Validate Cloudflare Pages asset limits
+        if: ${{ inputs.publish_to_pages == true }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - site <<'PY'
+          from pathlib import Path
+          import sys
+          root = Path(sys.argv[1])
+          files = [p for p in root.rglob("*") if p.is_file()]
+          oversized = [p for p in files if p.stat().st_size > 25 * 1024 * 1024]
           if len(files) > 20_000:
-              raise SystemExit(
-                  f"Cloudflare Pages Free supports at most 20,000 files; found {len(files)}."
-              )
+              raise SystemExit(f"Cloudflare Pages Free allows at most 20,000 files; found {len(files)}.")
           if oversized:
-              details = "\n".join(
+              listing = "\n".join(
                   f"  {p.stat().st_size:,} bytes  {p.relative_to(root)}"
                   for p in sorted(oversized, key=lambda p: p.stat().st_size, reverse=True)[:20]
               )
-              raise SystemExit(
-                  "Cloudflare Pages Free has a 25 MiB per-file limit. "
-                  f"{len(oversized)} file(s) exceed it:\n{details}\n"
-                  "Check that the RPA assets were extracted and progressive_download.txt rules matched."
-              )
-          if not (root / "index.html").is_file():
-              raise SystemExit("index.html is missing from the Pages output.")
-          print("Cloudflare Pages file-count and per-file size limits passed.")
+              raise SystemExit(f"{len(oversized)} file(s) exceed 25 MiB:\n{listing}")
+          print("Cloudflare Pages asset limits passed.")
           PY
+
+      - name: Upload browser build to Hugging Face Storage Bucket
+        id: hf_upload
+        if: ${{ inputs.publish_to_hf_bucket == true }}
+        shell: bash
+        env:
+          HF_S3_CREDENTIALS: ${{ secrets.HF_S3_CREDENTIALS }}
+          HF_S3_NAMESPACE: Laeanhardt
+          HF_S3_BUCKET: renpy-web-preview
+        run: |
+          set -euo pipefail
+          python -m pip install --disable-pip-version-check --quiet "boto3>=1.36"
+          python renpy-web-preview/tools/upload_hf_bucket.py --web-root site
+
+      - name: Verify public Hugging Face player entry point
+        if: ${{ steps.hf_upload.outcome == 'success' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          PLAYER_URL="https://huggingface.co/buckets/Laeanhardt/renpy-web-preview/resolve/index.html"
+          STATUS="$(curl --silent --show-error --location --max-time 90 --output /dev/null --write-out '%{http_code}' "$PLAYER_URL")"
+          echo "Public player HTTP status: $STATUS"
+          if [ "$STATUS" != "200" ]; then
+            echo "::error::The bucket upload completed, but the public player URL did not return HTTP 200."
+            exit 1
+          fi
+          {
+            echo "### Hugging Face Storage Bucket browser preview"
+            echo
+            echo "$PLAYER_URL"
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Publish browser build to Cloudflare Pages Free
         id: pages_publish
+        if: ${{ inputs.publish_to_pages == true }}
         shell: bash
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
