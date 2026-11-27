@@ -158,6 +158,11 @@ jobs:
           echo "Published files prepared from: $WEB_DIR"
           du -sh site
 
+      - name: Enable automatic browser save persistence
+        shell: bash
+        run: |
+          set -euo pipefail
+          python renpy-web-preview/tools/patch_web_persistence.py --web-root site
       - name: Inspect generated web distribution
         shell: bash
         run: |
@@ -180,6 +185,55 @@ jobs:
               print(f"  {p.stat().st_size:>14,}  {p.relative_to(root)}")
           PY
 
+      - name: Publish temporary preview to Cloudflare R2
+        id: r2_publish
+        shell: bash
+        env:
+          R2_ACCOUNT_ID: ${{ secrets.CF_R2_ACCOUNT_ID }}
+          R2_BUCKET: ${{ secrets.CF_R2_BUCKET }}
+          R2_ACCESS_KEY_ID: ${{ secrets.CF_R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.CF_R2_SECRET_ACCESS_KEY }}
+          R2_PUBLIC_URL: ${{ vars.CF_R2_PUBLIC_URL }}
+        run: |
+          set -euo pipefail
+          if [ -z "$R2_ACCOUNT_ID" ] || [ -z "$R2_BUCKET" ] || [ -z "$R2_ACCESS_KEY_ID" ] || [ -z "$R2_SECRET_ACCESS_KEY" ]; then
+            echo "::notice::Cloudflare R2 credentials are not configured yet; build completed but public upload was skipped."
+            echo "published=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if ! command -v aws >/dev/null 2>&1; then
+            python -m pip install --disable-pip-version-check --quiet awscli
+          fi
+          export AWS_ACCESS_KEY_ID="$R2_ACCESS_KEY_ID"
+          export AWS_SECRET_ACCESS_KEY="$R2_SECRET_ACCESS_KEY"
+          export AWS_DEFAULT_REGION=auto
+          export AWS_EC2_METADATA_DISABLED=true
+          ENDPOINT="https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com"
+          aws configure set default.s3.multipart_threshold 64MB
+          aws configure set default.s3.multipart_chunksize 64MB
+          aws configure set default.s3.addressing_style path
+
+          echo "Uploading the browser build to the dedicated R2 bucket..."
+          aws s3 sync site/ "s3://${R2_BUCKET}/" \
+            --endpoint-url "$ENDPOINT" \
+            --cache-control "public,max-age=86400" \
+            --only-show-errors --no-progress
+          aws s3 cp site/index.html "s3://${R2_BUCKET}/index.html" \
+            --endpoint-url "$ENDPOINT" \
+            --content-type "text/html; charset=utf-8" \
+            --cache-control "no-cache" \
+            --only-show-errors
+
+          echo "published=true" >> "$GITHUB_OUTPUT"
+          if [ -n "$R2_PUBLIC_URL" ]; then
+            PREVIEW_URL="${R2_PUBLIC_URL%/}/index.html"
+            curl --fail --silent --show-error --head "$PREVIEW_URL" >/dev/null
+            echo "preview_url=$PREVIEW_URL" >> "$GITHUB_OUTPUT"
+            { echo "### Temporary public browser preview"; echo; echo "$PREVIEW_URL"; } >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "::notice::Upload completed. Add the repository variable CF_R2_PUBLIC_URL with the bucket's public r2.dev base URL to display the preview link."
+          fi
       - name: Check GitHub Pages size limit
         if: ${{ inputs.publish_to_pages }}
         run: |
