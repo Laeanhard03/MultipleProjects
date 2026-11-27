@@ -60,27 +60,20 @@ The public Static Space `Laeanhardt/renpy-web-preview` cannot hold this build be
 
 A public bucket makes every uploaded game file readable by anyone. Only publish the game if you have the right to redistribute it. Keep the separate `workspace` bucket private because it stores Cloud Computer files.
 
-### Generate S3 credentials with the correct scope
+### Reuse the existing Hugging Face token — no new secret needed
 
-Hugging Face S3 credentials inherit the permissions and resource scope of the fine-grained access token used to generate them.
+The earlier Static Space publishing workflow already uses the repository secret `HF_TOKEN`. That is the same underlying Hugging Face fine-grained token used to generate the S3 credentials configured in the private Cloud Computer repository. The derived S3 credentials were live-tested against `Laeanhardt/game` for listing, writing, verifying, and deleting an object, confirming that this token's scope reaches the game bucket.
 
-1. Open [Hugging Face Access Tokens](https://huggingface.co/settings/tokens).
-2. Use a fine-grained token with **Write** access to the `Laeanhardt/game` bucket. To continue reusing the same credential pair in the Cloud Computer, include **both** `workspace` and `game` in that token's allowed bucket scope.
-3. From the token's menu, choose **Generate S3 credentials**. The access key starts with `HFAK`.
-4. In this repository, open [Settings → Secrets and variables → Actions](https://github.com/Laeanhard03/MultipleProjects/settings/secrets/actions) and add a repository secret named `HF_S3_CREDENTIALS`.
-5. Paste exactly two lines into its value: access key ID on line 1 and secret access key on line 2. Never paste either value into chat or commit it to the repository.
+The Ren'Py workflow now uses that existing `HF_TOKEN` directly with Hugging Face's native Storage Bucket API (`hf buckets sync`). **Do not generate, rotate, copy, or add an `HF_S3_CREDENTIALS` secret to this repository.** The private Cloud Computer can continue using its existing S3 credential pair for `workspace` and `game`.
 
-GitHub Actions secrets are repository-specific. The Cloud Computer repository's `HF_S3_CREDENTIALS` secret is not automatically available to this repository; add the same fresh credential pair here. If you regenerate the pair after changing token scopes, update the secret in both repositories so both projects keep working.
+The native bucket sync uploads the contents of `site/` to the root of `Laeanhardt/game`, guesses browser MIME types from filenames, and can be rerun to synchronize changed files. It does not use the delete option, so it will not remove other bucket objects.
 
 ### Publish
 
-1. Open [Actions → Deploy Ren'Py Web Preview](https://github.com/Laeanhard03/MultipleProjects/actions/workflows/renpy-web-preview.yml).
-2. Tap **Run workflow**.
-3. Keep `renpy_version` at the tested SDK version unless the game requires another version.
-4. Set `publish_to_hf_bucket` to **true**. Leave `publish_to_pages` false.
-5. Start the workflow.
+- Pushes to `main` that modify the Ren'Py tools or workflow automatically build and publish to `Laeanhardt/game`.
+- For a manual run, open [Actions → Deploy Ren'Py Web Preview](https://github.com/Laeanhard03/MultipleProjects/actions/workflows/renpy-web-preview.yml), tap **Run workflow**, keep the tested `renpy_version`, set `publish_to_hf_bucket` to **true**, leave `publish_to_pages` false, and start it.
 
-The uploader uses the Hugging Face namespace endpoint `https://Laeanhardt.s3.hf.co`, region `us-east-1`, path-style addressing, and Hugging Face's required checksum configuration. It uploads the `site/` directory to the dedicated public bucket, preserves MIME types for browser files, and verifies the uploaded `index.html` object. The workflow then checks that the public player URL returns HTTP 200.
+Before upload, the workflow checks that the existing `HF_TOKEN` can read the bucket metadata and confirms that `game` is public. It then syncs the site and checks that the public player URL returns HTTP 200.
 
 Expected bucket page:
 
