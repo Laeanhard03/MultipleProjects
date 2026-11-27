@@ -18,7 +18,7 @@ from boto3.s3.transfer import TransferConfig
 
 
 NAMESPACE = os.environ.get("HF_S3_NAMESPACE", "Laeanhardt").strip()
-BUCKET = os.environ.get("HF_S3_BUCKET", "renpy-web-preview").strip()
+BUCKET = os.environ.get("HF_S3_BUCKET", "game").strip()
 CHUNK_SIZE = 256 * 1024 * 1024
 
 
