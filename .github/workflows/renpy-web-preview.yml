@@ -23,7 +23,7 @@ on:
         default: false
         type: boolean
       publish_to_hf_bucket:
-        description: "Publish publicly to the dedicated Hugging Face Storage Bucket (requires distribution rights)"
+        description: "Publish publicly to the Hugging Face game bucket using the existing HF_TOKEN secret (requires distribution rights)"
         required: true
         default: false
         type: boolean
@@ -275,14 +275,23 @@ jobs:
           unzip -oq "$RUNNER_TEMP/renpy-web-support.zip" -d "$SDK_DIR"
           chmod +x "$SDK_DIR/renpy.sh"
 
+      - name: Install virtual display for headless Ren'Py startup
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends xvfb libgl1-mesa-dri libglx-mesa0
+
       - name: Build web distribution
+        env:
+          LIBGL_ALWAYS_SOFTWARE: "1"
         run: |
           mkdir -p "$RUNNER_TEMP/renpy-web-output"
-          # Resolve RenPy launcher from the SDK directory.
+          # Ren'Py launches the game briefly to inspect its screens during web_build.
+          # Use a virtual X display on the headless GitHub runner.
           cd "$SDK_DIR"
-          ./renpy.sh launcher web_build \
-            "$RUNNER_TEMP/renpy-project" \
-            --destination "$RUNNER_TEMP/renpy-web-output"
+          xvfb-run --auto-servernum --server-args="-screen 0 1280x1024x24 +extension GLX +render -noreset" \
+            ./renpy.sh launcher web_build \
+              "$RUNNER_TEMP/renpy-project" \
+              --destination "$RUNNER_TEMP/renpy-web-output"
 
       - name: Prepare GitHub Pages files
         shell: bash
@@ -348,16 +357,30 @@ jobs:
 
       - name: Upload browser build to Hugging Face Storage Bucket
         id: hf_upload
-        if: ${{ inputs.publish_to_hf_bucket == true }}
+        if: ${{ github.event_name == 'push' || inputs.publish_to_hf_bucket == true }}
         shell: bash
         env:
-          HF_S3_CREDENTIALS: ${{ secrets.HF_S3_CREDENTIALS }}
-          HF_S3_NAMESPACE: Laeanhardt
-          HF_S3_BUCKET: game
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
         run: |
           set -euo pipefail
-          python -m pip install --disable-pip-version-check --quiet "boto3>=1.36"
-          python renpy-web-preview/tools/upload_hf_bucket.py --web-root site
+          python -m pip install --disable-pip-version-check --quiet --upgrade "huggingface_hub[hf_xet]"
+          python - <<'PY'
+          import os
+          from huggingface_hub import HfApi
+
+          token = os.environ.get("HF_TOKEN", "").strip()
+          if not token:
+              raise SystemExit("Missing existing repository secret HF_TOKEN; no S3 credential copy or regeneration is required.")
+
+          api = HfApi(token=token)
+          bucket = api.bucket_info("Laeanhardt/game")
+          if bucket.private:
+              raise SystemExit("Laeanhardt/game is private. Set this bucket to Public before publishing the browser game.")
+          print(f"Authenticated to public bucket {bucket.id}; current objects: {bucket.total_files:,}")
+          PY
+          # Uses the same Hugging Face access token already stored as HF_TOKEN.
+          # Do not use --delete: leave unrelated or older bucket objects untouched.
+          hf buckets sync site hf://buckets/Laeanhardt/game
 
       - name: Verify public Hugging Face player entry point
         if: ${{ steps.hf_upload.outcome == 'success' }}
