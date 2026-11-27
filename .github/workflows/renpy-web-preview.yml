@@ -10,10 +10,6 @@ on:
     types: [published]
   workflow_dispatch:
     inputs:
-      archive_url:
-        description: "Optional public ZIP URL (Google Drive share link or direct download URL)"
-        required: false
-        type: string
       renpy_version:
         description: "Ren'Py SDK version (must match the game when possible)"
         required: true
@@ -37,7 +33,7 @@ jobs:
       id-token: write
     env:
       RENPY_VERSION: ${{ inputs.renpy_version || '8.6.2' }}
-      ARCHIVE_URL: ${{ inputs.archive_url || '' }}
+      ARCHIVE_URL: ${{ secrets.RENPY_ARCHIVE_URL || '' }}
 
     steps:
       - name: Check out repository
@@ -76,7 +72,7 @@ jobs:
             mapfile -t archives < <(find renpy-web-preview/source -maxdepth 1 -type f -iname '*.zip' -print | sort)
             if [ "${#archives[@]}" -ne 1 ]; then
               echo "::error::Expected exactly one ZIP in renpy-web-preview/source/, found ${#archives[@]}."
-              echo "Attach a ZIP to a GitHub Release, provide a public archive_url, or upload one ZIP to renpy-web-preview/source/."
+              echo "Attach one ZIP to a GitHub Release, configure the RENPY_ARCHIVE_URL Actions secret, or upload one ZIP to renpy-web-preview/source/."
               exit 1
             fi
             cp "${archives[0]}" "$ARCHIVE"
