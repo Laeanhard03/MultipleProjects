@@ -4,19 +4,35 @@ This folder contains the source ZIP staging area and CI helpers for converting a
 
 ## Upload the game ZIP
 
-Upload exactly one ZIP file to:
+The game archive is about 2 GB, so do **not** try to add it as a normal repository file. Use one of these intake methods instead.
 
-`renpy-web-preview/source/`
+### Option A — GitHub Release asset
 
-Keep the archive intact. Do not upload the Windows SDK itself unless it is all you have; a normal Windows game distribution ZIP is the intended input.
+Use this when the ZIP is strictly smaller than 2 GiB.
 
-When a ZIP is pushed to this folder, the GitHub Actions workflow will:
+1. Open the repository's **Releases** page and create a new release.
+2. Attach the ZIP as the release's only `.zip` asset.
+3. Publish the release.
 
-1. Safely extract the archive.
-2. Find the game's `game/` directory and prepare a clean Ren'Py project directory.
-3. Download the selected Ren'Py SDK and matching Web Platform Support package.
-4. Run Ren'Py's `launcher web_build` command.
-5. Publish the generated browser files to GitHub Pages.
+The workflow starts automatically when the release is published and downloads that attached ZIP. GitHub permits release assets smaller than 2 GiB, with no total release-size cap: [GitHub release limits](https://docs.github.com/en/repositories/releasing-projects-on-github/about-releases).
+
+### Option B — Google Drive
+
+Use this if the archive is 2 GiB or larger, or GitHub rejects the release upload.
+
+1. Upload the ZIP to Google Drive.
+2. Set General access to **Anyone with the link — Viewer**.
+3. Copy the share URL.
+4. Open **Actions → Deploy Ren'Py Web Preview → Run workflow**.
+5. Paste the URL into the optional `archive_url` input and run it.
+
+The workflow uses `gdown` to handle Drive's large-file confirmation page. The share link must be accessible without signing in.
+
+### Option C — normal repository upload
+
+Only use `renpy-web-preview/source/` for smaller ZIPs that GitHub can accept as normal Git files.
+
+Keep the archive intact. Do not extract or modify it first.
 
 ## Version compatibility
 
