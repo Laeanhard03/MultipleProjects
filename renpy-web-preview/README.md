@@ -22,11 +22,11 @@ Use this if the archive is 2 GiB or larger, or GitHub rejects the release upload
 
 1. Upload the ZIP to Google Drive.
 2. Set General access to **Anyone with the link — Viewer**.
-3. Copy the share URL.
-4. Open **Actions → Deploy Ren'Py Web Preview → Run workflow**.
-5. Paste the URL into the optional `archive_url` input and run it.
+3. In this repository, open **Settings → Secrets and variables → Actions → New repository secret**.
+4. Create a secret named `RENPY_ARCHIVE_URL` and paste the Drive share URL as its value.
+5. Open **Actions → Deploy Ren'Py Web Preview → Run workflow**. Leave the archive field out (the workflow reads the masked repository secret) and select the Ren'Py version.
 
-The workflow uses `gdown` to handle Drive's large-file confirmation page. The share link must be accessible without signing in.
+The workflow uses `gdown` to handle Drive's large-file confirmation page. The share link must be accessible without signing in. Keeping it in an Actions secret prevents the URL itself from being echoed into public job logs.
 
 ### Option C — normal repository upload
 
