@@ -189,6 +189,50 @@ jobs:
               )
           PY
 
+      - name: Remove archived Ren'Py engine translation duplicates
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - "$RUNNER_TEMP/renpy-project" <<'PY'
+          from pathlib import Path
+          import shutil
+          import sys
+
+          project = Path(sys.argv[1]).resolve()
+          archive_tl = (project / "game" / "archive" / "tl").resolve()
+          current_tl = (project / "game" / "tl").resolve()
+
+          if not archive_tl.is_dir():
+              print("No archived translation tree found; nothing to clean.")
+              raise SystemExit(0)
+
+          removed_files = 0
+          removed_dirs = 0
+          for engine_dir in sorted(archive_tl.glob("*/_engine")):
+              if engine_dir.is_symlink():
+                  raise SystemExit(f"Refusing to follow symlink: {engine_dir}")
+              resolved = engine_dir.resolve()
+              if resolved.parent.parent != archive_tl:
+                  raise SystemExit(f"Unexpected archived engine path: {engine_dir}")
+              if current_tl in resolved.parents:
+                  raise SystemExit(f"Refusing to remove current translations: {engine_dir}")
+
+              file_count = sum(1 for p in resolved.rglob("*") if p.is_file())
+              dir_count = sum(1 for p in resolved.rglob("*") if p.is_dir()) + 1
+              print(
+                  f"Removing stale archived engine translations: "
+                  f"{resolved.relative_to(project)} ({file_count} files)"
+              )
+              shutil.rmtree(resolved)
+              removed_files += file_count
+              removed_dirs += dir_count
+
+          print(
+              f"Removed {removed_files} file(s) from {removed_dirs} archived "
+              "engine-translation directories. Current game/tl translations were preserved."
+          )
+          PY
+
       - name: Configure progressive downloads
         shell: bash
         run: |
