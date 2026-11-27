@@ -158,10 +158,43 @@ jobs:
           echo "Published files prepared from: $WEB_DIR"
           du -sh site
 
+      - name: Inspect generated web distribution
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - "$RUNNER_TEMP/renpy-web-output" <<'PY'
+          from pathlib import Path
+          import sys
+          root = Path(sys.argv[1])
+          files = [p for p in root.rglob("*") if p.is_file()]
+          print(f"Web output: {len(files)} files; {sum(p.stat().st_size for p in files):,} bytes")
+          totals = {}
+          for p in files:
+              suffix = p.suffix.lower() or "[no extension]"
+              totals[suffix] = totals.get(suffix, 0) + p.stat().st_size
+          print("Size by extension:")
+          for suffix, size in sorted(totals.items(), key=lambda x: x[1], reverse=True):
+              print(f"  {suffix}: {size:,} bytes")
+          print("Largest 40 files:")
+          for p in sorted(files, key=lambda p: p.stat().st_size, reverse=True)[:40]:
+              print(f"  {p.stat().st_size:>14,}  {p.relative_to(root)}")
+          PY
+
+      - name: Check GitHub Pages size limit
+        if: ${{ inputs.publish_to_pages }}
+        run: |
+          set -euo pipefail
+          bytes="$(du -sb site | awk '{print $1}')"
+          if [ "$bytes" -gt 1000000000 ]; then
+            echo "::error::Generated site is ${bytes} bytes; GitHub Pages permits at most 1 GB. Use object storage hosting instead."
+            exit 1
+          fi
       - name: Configure GitHub Pages
+        if: ${{ inputs.publish_to_pages }}
         uses: actions/configure-pages@v6
 
       - name: Upload Pages artifact
+        if: ${{ inputs.publish_to_pages }}
         uses: actions/upload-pages-artifact@v4
         with:
           path: site
