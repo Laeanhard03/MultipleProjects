@@ -67,7 +67,7 @@ jobs:
           elif [ -n "$ARCHIVE_URL" ]; then
             if [[ "$ARCHIVE_URL" == *"drive.google.com"* ]]; then
               python -m pip install --disable-pip-version-check --quiet gdown
-              gdown --fuzzy --continue "$ARCHIVE_URL" --output "$ARCHIVE"
+              gdown --continue "$ARCHIVE_URL" -O "$ARCHIVE"
             else
               curl --fail --location --retry 3 "$ARCHIVE_URL" --output "$ARCHIVE"
             fi
