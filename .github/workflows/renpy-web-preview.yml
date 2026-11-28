@@ -189,7 +189,7 @@ jobs:
               )
           PY
 
-      - name: Remove archived Ren'Py engine translation duplicates
+      - name: Remove stale archived Ren'Py translations
         shell: bash
         run: |
           set -euo pipefail
@@ -199,38 +199,37 @@ jobs:
           import sys
 
           project = Path(sys.argv[1]).resolve()
-          archive_tl = (project / "game" / "archive" / "tl").resolve()
-          current_tl = (project / "game" / "tl").resolve()
+          game_root = (project / "game").resolve()
+          archive_root = (game_root / "archive").resolve()
+          archive_tl_candidate = project / "game" / "archive" / "tl"
+          current_tl = (game_root / "tl").resolve()
 
-          if not archive_tl.is_dir():
-              print("No archived translation tree found; nothing to clean.")
+          if not archive_root.is_dir() or archive_tl_candidate.is_symlink():
+              if archive_tl_candidate.is_symlink():
+                  raise SystemExit("Refusing to remove a symlinked archived translation directory.")
+              print("No archived game directory or archived translations found; nothing to clean.")
               raise SystemExit(0)
 
-          removed_files = 0
-          removed_dirs = 0
-          for engine_dir in sorted(archive_tl.glob("*/_engine")):
-              if engine_dir.is_symlink():
-                  raise SystemExit(f"Refusing to follow symlink: {engine_dir}")
-              resolved = engine_dir.resolve()
-              if resolved.parent.parent != archive_tl:
-                  raise SystemExit(f"Unexpected archived engine path: {engine_dir}")
-              if current_tl in resolved.parents:
-                  raise SystemExit(f"Refusing to remove current translations: {engine_dir}")
+          archive_tl = archive_tl_candidate.resolve()
+          if archive_tl.parent != archive_root or archive_root.parent != game_root:
+              raise SystemExit("Archived translation path escaped the expected game/archive tree.")
+          if current_tl == archive_tl or current_tl in archive_tl.parents or archive_tl in current_tl.parents:
+              raise SystemExit("Refusing to remove or overlap the current game/tl translations.")
 
-              file_count = sum(1 for p in resolved.rglob("*") if p.is_file())
-              dir_count = sum(1 for p in resolved.rglob("*") if p.is_dir()) + 1
-              print(
-                  f"Removing stale archived engine translations: "
-                  f"{resolved.relative_to(project)} ({file_count} files)"
-              )
-              shutil.rmtree(resolved)
-              removed_files += file_count
-              removed_dirs += dir_count
-
+          file_count = sum(1 for p in archive_tl.rglob("*") if p.is_file())
+          dir_count = sum(1 for p in archive_tl.rglob("*") if p.is_dir()) + 1
+          script_count = sum(1 for p in archive_tl.rglob("*") if p.is_file() and p.suffix.lower() in {".rpy", ".rpyc"})
           print(
-              f"Removed {removed_files} file(s) from {removed_dirs} archived "
-              "engine-translation directories. Current game/tl translations were preserved."
+              f"Removing stale archived translation tree {archive_tl.relative_to(project)}: "
+              f"{file_count} files, {script_count} Ren'Py script/compiled-translation files, "
+              f"{dir_count} directories."
           )
+          # This is only the backup/archive copy of translations. The active game/tl tree is kept.
+          # Ren'Py scans .rpy translation files recursively, so old copies in game/archive/tl
+          # can collide with active translations and stop web_build.
+          shutil.rmtree(archive_tl)
+          print("Removed archived translations; preserved all active game/tl translations and other archive content.")
+          PY
           PY
 
       - name: Configure progressive downloads
