@@ -40,6 +40,8 @@ The initial workflow default is Ren'Py **8.6.2** (the current release when this 
 
 The CLI interface and web platform support are version-specific. The workflow downloads both the SDK and web-support ZIP for the same version.
 
+The workflow extracts the original RPA assets and removes the stale backup-only `game/archive/tl/` translation tree before compiling. The active `game/tl/` translations are preserved. This prevents old archived Chinese translation scripts from colliding with current scripts during Ren'Py's build-time project scan. The headless build runs inside Xvfb with Mesa software rendering.
+
 ## What the ZIP must contain
 
 The converter looks for a directory named `game/` containing Ren'Py game data such as `.rpy`, `.rpyc`, or `.rpa` files. A standard Windows distribution often contains this alongside the Ren'Py engine and Windows launcher.
